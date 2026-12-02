@@ -1,0 +1,8 @@
+node_modules/
+native/target/
+artifacts/
+*.log
+# 构建产物与二进制不入库
+native/bin/*.exe
+native/bin/*.dll
+native/*.png

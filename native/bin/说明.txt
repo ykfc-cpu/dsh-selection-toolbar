@@ -1,0 +1,3 @@
+此目录保存 DSH AI 划词工具栏的 Windows 原生可执行文件。
+由宿主以 stdin/stdout JSON 行协议启动；直接运行 --self-test 自检，--demo 显示12秒演示。
+构建说明与接口证据见 ../README.md。

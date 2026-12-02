@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH 划词结果</title>
+<style>
+  :root {
+    --bg: #1c1c1e;
+    --bg-soft: #26262a;
+    --pill: #2f2f35;
+    --fg: #f2f2f5;
+    --muted: #a0a0ac;
+    --border: #35353c;
+    --accent: #6d5efc;
+    --accent-fg: #ffffff;
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff;
+    --bg-soft: #f4f4f7;
+    --pill: #ececf1;
+    --fg: #1f1f28;
+    --muted: #6b6b7a;
+    --border: #e2e2ea;
+    --accent: #6d5efc;
+    --accent-fg: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  body {
+    color: var(--fg);
+    font: 14px/1.65 "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    height: 100%;
+  }
+  .card {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    padding: 12px 14px 12px;
+    overflow: hidden;
+  }
+  header { display: flex; align-items: center; gap: 9px; flex: none; }
+  .avatar {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), #9b8cff);
+    flex: none;
+  }
+  .title { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+  .summary { color: var(--muted); font-size: 12px; margin-left: auto; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .langs { display: flex; align-items: center; gap: 8px; margin: 11px 0 9px; flex: none; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--pill); color: var(--fg);
+    border-radius: 999px; padding: 6px 13px; font-size: 13px;
+  }
+  .pill .caret { color: var(--muted); font-size: 10px; }
+  .arrow { color: var(--muted); font-size: 13px; }
+  main {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    padding-right: 4px; scrollbar-width: thin;
+  }
+  main::-webkit-scrollbar { width: 8px; }
+  main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  main::-webkit-scrollbar-track { background: transparent; }
+  .answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .answer h4 { margin: 12px 0 4px; font-size: 13px; color: var(--fg); }
+  .answer ul { margin: 4px 0; padding-left: 20px; }
+  .answer li { margin: 3px 0; }
+  .answer strong { font-weight: 600; }
+  .answer .lead { margin: 0 0 6px; }
+  .empty { color: var(--muted); }
+  footer { flex: none; display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+  .icon-btn {
+    width: 28px; height: 28px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; padding: 0;
+  }
+  .icon-btn:hover:not(:disabled) { background: var(--bg-soft); color: var(--fg); }
+  .icon-btn:disabled { opacity: .45; cursor: default; }
+  .status { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; text-align: right; }
+  .composer { flex: none; display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .input-wrap { position: relative; flex: 1 1 auto; }
+  input[type="text"] {
+    width: 100%; height: 34px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--bg-soft); color: var(--fg);
+    padding: 0 15px; font: inherit; font-size: 13px; outline: none;
+  }
+  input[type="text"]::placeholder { color: var(--muted); }
+  input[type="text"]:focus { border-color: var(--accent); }
+  .send {
+    width: 34px; height: 34px; border-radius: 50%; border: 0;
+    background: var(--accent); color: var(--accent-fg);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; flex: none; padding: 0;
+  }
+  .send:disabled { opacity: .45; cursor: default; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <header>
+    <div class="avatar" aria-hidden="true"></div>
+    <div class="title" id="title">AI 助手</div>
+    <div class="summary" id="summary"></div>
+  </header>
+  <div class="langs" id="langs" hidden>
+    <span class="pill" id="lang-from">自动检测 <span class="caret">▾</span></span>
+    <span class="arrow">→</span>
+    <span class="pill" id="lang-to">中文（简体） <span class="caret">▾</span></span>
+  </div>
+  <main id="scroller"><div class="answer" id="answer"><span class="empty">选中文字后点击技能，这里显示结果。</span></div></main>
+  <footer>
+    <button class="icon-btn" id="speak" title="朗读结果" aria-label="朗读结果" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h2l3-3v10l-3-3H2z"/><path d="M11 5.5l2 2.5-2 2.5"/></svg>
+    </button>
+    <button class="icon-btn" id="copy" title="复制结果" aria-label="复制结果" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+    </button>
+    <button class="icon-btn" id="retry" title="重新生成" aria-label="重新生成" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5V5h-2.5"/></svg>
+    </button>
+    <button class="icon-btn" id="cancel" title="取消生成" aria-label="取消生成" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+    </button>
+    <div class="status" id="status"></div>
+  </footer>
+  <div class="composer">
+    <div class="input-wrap"><input type="text" id="question" placeholder="继续追问…" autocomplete="off"></div>
+    <button class="send" id="send" title="发送追问" aria-label="发送追问" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5"/><path d="M4 7l4-3.5L12 7"/></svg>
+    </button>
+  </div>
+</div>
+<script>
+  const api = {
+    post: (message) => window.chrome?.webview?.postMessage(message),
+  };
+  if (window.chrome?.webview) {
+    window.chrome.webview.addEventListener('message', (event) => {
+      try { window.bubble.apply(event.data); } catch (error) { /* 消息格式异常时保持现状 */ }
+    });
+  }
+  const els = {
+    title: document.getElementById('title'),
+    summary: document.getElementById('summary'),
+    langs: document.getElementById('langs'),
+    answer: document.getElementById('answer'),
+    status: document.getElementById('status'),
+    question: document.getElementById('question'),
+    send: document.getElementById('send'),
+    copy: document.getElementById('copy'),
+    speak: document.getElementById('speak'),
+    retry: document.getElementById('retry'),
+    cancel: document.getElementById('cancel'),
+    scroller: document.getElementById('scroller'),
+  };
+  let state = { text: '', running: false, canCopy: false };
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+  function renderText(text) {
+    if (!text) { els.answer.innerHTML = '<span class="empty">选中文字后点击技能，这里显示结果。</span>'; return; }
+    const lines = String(text).split(/\r?\n/);
+    const out = [];
+    let list = [];
+    const flush = () => { if (list.length) { out.push('<ul>' + list.join('') + '</ul>'); list = []; } };
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) { flush(); continue; }
+      const bullet = line.match(/^[•\-*]\s+(.*)$/);
+      const heading = line.match(/^\*\*(.+?)\*\*[:：]?$/);
+      const bold = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      if (bullet) { list.push('<li>' + bold.replace(/^\*\*/, '').replace(/^[•\-*]\s+/, '') + '</li>'); continue; }
+      flush();
+      if (heading) out.push('<h4>' + escapeHtml(heading[1]) + '</h4>');
+      else out.push('<p class="lead">' + escapeHtml(bold).replace(/&lt;strong&gt;/g, '<strong>').replace(/&lt;\/strong&gt;/g, '</strong>') + '</p>');
+    }
+    flush();
+    els.answer.innerHTML = out.join('') || '<span class="empty">（空结果）</span>';
+    els.scroller.scrollTop = els.scroller.scrollHeight;
+  }
+  function refresh() {
+    const has = Boolean(state.text && state.text.trim());
+    els.copy.disabled = !has;
+    els.speak.disabled = !has;
+    els.retry.disabled = !state.canRetry;
+    els.cancel.disabled = !state.running;
+    els.send.disabled = state.running || !els.question.value.trim();
+    els.status.textContent = state.status || '';
+  }
+  window.bubble = {
+    apply(message) {
+      if (message.theme === 'light' || message.theme === 'dark') document.documentElement.dataset.theme = message.theme;
+      if (typeof message.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(message.accent)) document.documentElement.style.setProperty('--accent', message.accent);
+      if (typeof message.title === 'string') els.title.textContent = message.title;
+      if (typeof message.summary === 'string') els.summary.textContent = message.summary;
+      if (typeof message.langs === 'boolean') els.langs.hidden = !message.langs;
+      if (typeof message.text === 'string') { state.text = message.text; renderText(message.text); }
+      if (typeof message.append === 'string' && message.append) { state.text += message.append; renderText(state.text); }
+      if (typeof message.status === 'string') state.status = message.status;
+      if (typeof message.running === 'boolean') { state.running = message.running; }
+      if (typeof message.canRetry === 'boolean') state.canRetry = message.canRetry;
+      refresh();
+    },
+    clear() { state = { text: '', running: false, canRetry: false }; els.question.value = ''; renderText(''); refresh(); }
+  };
+  els.copy.addEventListener('click', () => api.post({ type: 'bubble', action: 'copy' }));
+  els.speak.addEventListener('click', () => api.post({ type: 'bubble', action: 'speak' }));
+  els.retry.addEventListener('click', () => api.post({ type: 'bubble', action: 'retry' }));
+  els.cancel.addEventListener('click', () => api.post({ type: 'bubble', action: 'cancel' }));
+  els.send.addEventListener('click', () => {
+    const text = els.question.value.trim();
+    if (!text) return;
+    api.post({ type: 'bubble', action: 'ask', question: text });
+    els.question.value = '';
+    refresh();
+  });
+  els.question.addEventListener('input', refresh);
+  els.question.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); els.send.click(); }
+  });
+  api.post({ type: 'bubble', action: 'ready' });
+</script>
+</body>
+</html>
