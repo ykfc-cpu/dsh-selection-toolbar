@@ -30,7 +30,7 @@ use windows::{
 
 mod webview;
 
-const VERSION: &str = "0.1.0";
+const VERSION: &str = "0.1.1";
 const HOTKEY: i32 = 713;
 const STATIC_LEFT_NO_WRAP: WINDOW_STYLE = WINDOW_STYLE(12);
 const ID_COPY: usize = 201;
@@ -164,6 +164,9 @@ struct App {
     status_note: String,
     phase: String,
     pending_previous: String,
+    request_question: Option<String>,
+    request_previous: String,
+    error_text: String,
     speech_running: bool,
     last_page_push: String,
     controls_hidden: bool,
@@ -227,8 +230,11 @@ unsafe fn measure_text(hwnd: HWND, font: HFONT, text: &str) -> i32 {
     let _ = ReleaseDC(hwnd, dc);
     if ok { size.cx } else { 0 }
 }
-fn own_window(hwnd: HWND) -> bool {    let h = hwnd.0 as isize;
-    h != 0 && (h == TOOLBAR.load(Ordering::Relaxed) || h == RESULT.load(Ordering::Relaxed))
+fn own_window(hwnd: HWND) -> bool {
+    let h = hwnd.0 as isize;
+    h != 0 && (h == TOOLBAR.load(Ordering::Relaxed)
+        || h == RESULT.load(Ordering::Relaxed)
+        || h == MENU_WND.load(Ordering::Relaxed))
 }
 unsafe fn request_capture(explicit: bool, x: i32, y: i32) {
     if !ENABLED.load(Ordering::Relaxed) {
@@ -971,6 +977,9 @@ impl App {
             status_note: "等待执行技能".into(),
             phase: String::new(),
             pending_previous: String::new(),
+            request_question: None,
+            request_previous: String::new(),
+            error_text: String::new(),
             speech_running: false,
             last_page_push: String::new(),
             controls_hidden: false,
@@ -1253,6 +1262,34 @@ impl App {
             _ => if system_dark() { "dark" } else { "light" },
         }
     }
+    fn displayed_text(&self) -> &str {
+        if self.result_text.is_empty() { &self.pending_previous } else { &self.result_text }
+    }
+    unsafe fn bubble_payload(&self) -> Value {
+        let title = self
+            .config
+            .read_skills
+            .iter()
+            .chain(self.config.edit_skills.iter())
+            .find(|skill| skill.id == self.active_skill)
+            .map(|skill| skill.name.clone())
+            .unwrap_or_else(|| window_text(self.heading));
+        let text = self.displayed_text();
+        json!({
+            "theme": self.bubble_theme(),
+            "accent": self.config.accent,
+            "title": title,
+            "summary": format!("选区 · {} 字", self.active_text.chars().count()),
+            "langs": self.active_skill == "translate",
+            "text": text,
+            "error": self.error_text,
+            "status": self.status_note,
+            "running": !self.active_id.is_empty(),
+            "speechRunning": self.speech_running,
+            "canRetry": !self.active_skill.is_empty(),
+            "canAsk": !self.active_skill.is_empty(),
+        })
+    }
     unsafe fn push_bubble(&mut self, force: bool) {
         if !webview::is_ready() {
             return;
@@ -1267,26 +1304,7 @@ impl App {
             self.controls_hidden = true;
             eprintln!("[划词原生] 气泡接管显示，旧控件已隐藏");
         }
-        let title = self
-            .config
-            .read_skills
-            .iter()
-            .chain(self.config.edit_skills.iter())
-            .find(|skill| skill.id == self.active_skill)
-            .map(|skill| skill.name.clone())
-            .unwrap_or_else(|| "AI 助手".to_string());
-        let payload = json!({
-            "theme": self.bubble_theme(),
-            "accent": self.config.accent,
-            "title": title,
-            "summary": format!("选区 · {} 字", self.active_text.chars().count()),
-            "langs": self.active_skill == "translate",
-            "text": self.result_text,
-            "status": self.status_note,
-            "running": !self.active_id.is_empty() || self.speech_running,
-            "canRetry": !self.active_skill.is_empty(),
-        });
-        let text = payload.to_string();
+        let text = self.bubble_payload().to_string();
         if force || text != self.last_page_push {
             self.last_page_push = text.clone();
             webview::post_json(&text);
@@ -1295,7 +1313,7 @@ impl App {
     unsafe fn update_controls(&self) {
         for &(hwnd, id) in &self.controls {
             let enabled = match id {
-                ID_COPY => !self.result_text.is_empty(),
+                ID_COPY => !self.displayed_text().is_empty(),
                 ID_ASK => !self.active_skill.is_empty() && !window_text(self.question).trim().is_empty(),
                 ID_CANCEL => !self.active_id.is_empty() || self.speech_running,
                 _ => true,
@@ -1340,6 +1358,7 @@ impl App {
         if skill.kind == "speak" || skill.id == "speak" {
             self.cancel();
             self.active_skill.clear();
+            self.error_text.clear();
             self.result_text = self.selected.clone();
             let epoch = SPEECH_EPOCH.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
             let _ = SetWindowTextW(self.output, PCWSTR(wide(&self.selected).as_ptr()));
@@ -1362,6 +1381,9 @@ impl App {
         self.active_skill = skill.id.clone();
         self.active_text = self.selected.clone();
         self.active_mode = self.mode.clone();
+        self.request_question = question.clone();
+        self.request_previous.clear();
+        self.error_text.clear();
         self.result_text.clear();
         self.pending_previous.clear();
         self.request_started = Some(Instant::now());
@@ -1445,6 +1467,43 @@ impl App {
         }
         self.finish_request();
         running
+    }
+    unsafe fn retry(&mut self) {
+        if !self.active_id.is_empty() || self.speech_running
+            || self.active_skill.is_empty() || self.active_text.trim().is_empty()
+        {
+            return;
+        }
+        self.cancel();
+        self.counter += 1;
+        self.active_id = format!("native-{}-{}", std::process::id(), self.counter);
+        self.pending_previous = self.result_text.clone();
+        self.result_text.clear();
+        self.error_text.clear();
+        self.request_started = Some(Instant::now());
+        self.elapsed_secs = 0;
+        self.phase = "connecting".into();
+        self.show_answer(&self.pending_previous);
+        self.set_status("正在重新生成…");
+        self.update_controls();
+        emit(json!({"type":"run","requestId":self.active_id,"skillId":self.active_skill,
+            "text":self.active_text,"mode":self.active_mode,
+            "question":self.request_question,"previous":self.request_previous}));
+        eprintln!("[划词原生] 用户重新生成 id={}", self.active_id);
+    }
+    unsafe fn speak_result(&mut self) {
+        if self.result_text.trim().is_empty() || self.speech_running || !self.active_id.is_empty() {
+            return;
+        }
+        let epoch = SPEECH_EPOCH.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        self.error_text.clear();
+        self.speech_running = true;
+        self.request_started = Some(Instant::now());
+        self.elapsed_secs = 0;
+        self.set_status("正在使用系统语音朗读 · 可取消");
+        self.update_controls();
+        start_speech(self.result_text.clone(), epoch);
+        eprintln!("[划词原生] 用户朗读结果");
     }
     fn menu_item_rect(&self, index: usize) -> RECT {
         self.menu_item_rects.get(index).copied().unwrap_or_default()
@@ -1565,8 +1624,8 @@ impl App {
     unsafe fn command(&mut self, id: usize) {
         match id {
             ID_COPY => {
-                if !self.result_text.is_empty() {
-                    if copy_text(self.result, &self.result_text).is_ok() {
+                if !self.displayed_text().is_empty() {
+                    if copy_text(self.result, self.displayed_text()).is_ok() {
                         self.set_status("结果已复制");
                         eprintln!("[划词原生] 用户复制结果");
                     }
@@ -1580,6 +1639,9 @@ impl App {
                     self.active_id = format!("native-{}-{}", std::process::id(), self.counter);
                     let previous = self.result_text.clone();
                     self.pending_previous = previous.clone();
+                    self.request_question = Some(question.clone());
+                    self.request_previous = previous.clone();
+                    self.error_text.clear();
                     self.result_text.clear();
                     self.request_started = Some(Instant::now());
                     self.elapsed_secs = 0;
@@ -1618,9 +1680,13 @@ impl App {
                     self.speech_running = false;
                     self.finish_request();
                     if let Some(error) = error {
-                        let _ = SetWindowTextW(self.output, PCWSTR(wide(&error).as_ptr()));
+                        self.error_text = error.clone();
+                        if self.result_text.is_empty() {
+                            self.show_answer(&error);
+                        }
                         self.set_status("系统朗读失败");
                     } else {
+                        self.error_text.clear();
                         self.set_status("系统朗读已完成");
                     }
                 }
@@ -1680,6 +1746,8 @@ impl App {
                     match action {
                         "ready" => self.push_bubble(true),
                         "copy" => self.command(ID_COPY),
+                        "speak" => self.speak_result(),
+                        "retry" => self.retry(),
                         "cancel" => {
                             if self.cancel() {
                                 self.set_status("已取消生成 · 已保留已有结果");
@@ -1735,6 +1803,7 @@ impl App {
                         let error = value.get("error").filter(|v| !v.is_null())
                             .map(|v| v.as_str().unwrap_or("请求失败"));
                         if let Some(error) = error {
+                            self.error_text = clipped(error, 2000);
                             let lower = error.to_lowercase();
                             let cancelled = error.contains("取消") || lower.contains("cancel") || lower.contains("abort");
                             let timeout = error.contains("超时") || lower.contains("timeout") || lower.contains("timed out");
@@ -1747,17 +1816,27 @@ impl App {
                             eprintln!("[划词原生] 请求阶段 id={} phase={}", id,
                                 if cancelled { "cancelled" } else if timeout { "timeout" } else { "failed" });
                             self.finish_request();
-                            self.set_status(if cancelled { "已取消生成 · 已保留已有结果" }
-                                else if timeout { "请求超时 · 已保留已有结果，可重试" }
-                                else { "处理失败 · 已保留已有结果，请检查模型配置" });
+                            self.set_status(if cancelled {
+                                if self.result_text.is_empty() { "已取消生成 · 未收到正文" }
+                                else { "已取消生成 · 已保留已有结果" }
+                            } else if timeout {
+                                if self.result_text.is_empty() { "请求超时 · 未收到正文，可重试" }
+                                else { "请求超时 · 已保留已有结果，可重试" }
+                            } else if self.result_text.is_empty() {
+                                "处理失败 · 请查看错误原因后重试"
+                            } else { "处理失败 · 已保留已有结果，请查看错误原因" });
                         } else if done {
+                            self.error_text.clear();
                             eprintln!("[划词原生] 请求阶段 id={} phase=completed", id);
                             self.finish_request();
                             if self.result_text.is_empty() {
                                 if !self.pending_previous.is_empty() {
                                     self.result_text = std::mem::take(&mut self.pending_previous);
                                     self.show_answer(&self.result_text);
-                                } else { self.show_answer("模型没有返回正文，请重试或检查模型配置。"); }
+                                } else {
+                                    self.error_text = "模型没有返回正文，请重试或检查模型配置。".into();
+                                    self.show_answer(&self.error_text);
+                                }
                                 self.set_status("未收到新正文 · 可重试或继续追问");
                             } else { self.set_status("已完成 · 可复制或继续追问"); }
                             self.update_controls();
@@ -2085,6 +2164,8 @@ unsafe fn protocol_self_test() -> windows::core::Result<()> {
     assert_eq!(app.active_text, "原生完整协议测试");
     assert_eq!(app.active_mode, "read");
     assert_eq!(window_text(app.output), "结果回传验证成功");
+    assert_eq!(app.bubble_payload()["text"], "结果回传验证成功");
+    assert_eq!(app.bubble_payload()["canAsk"], true);
     app.command(ID_CANCEL);
     assert!(app.active_id.is_empty());
     assert_eq!(app.result_text, "结果回传验证成功");
@@ -2110,6 +2191,63 @@ unsafe fn protocol_self_test() -> windows::core::Result<()> {
     assert!(app.active_id.is_empty());
     assert_eq!(app.result_text, "追问部分结果");
     assert!(window_text(app.status).starts_with("已取消生成"));
+    assert!(own_window(app.menu), "更多菜单必须识别为自身窗口");
+    assert!(!own_window(HWND::default()));
+    let last_question = app.request_question.clone();
+    let last_context = app.request_previous.clone();
+    app.error_text = "上一次错误".into();
+    app.handle(Event::Input(json!({"type":"bubble","action":"retry"})));
+    let retry_request = app.active_id.clone();
+    assert!(!retry_request.is_empty());
+    assert_eq!(app.active_text, "原生完整协议测试");
+    assert_eq!(app.active_mode, "read");
+    assert_eq!(app.request_question, last_question);
+    assert_eq!(app.request_previous, last_context);
+    assert!(app.error_text.is_empty());
+    assert_eq!(app.bubble_payload()["text"], "追问部分结果");
+    assert!(app.result_text.is_empty());
+    let retry_counter = app.counter;
+    app.handle(Event::Input(json!({"type":"bubble","action":"retry"})));
+    app.handle(Event::Input(json!({"type":"bubble","action":"speak"})));
+    assert_eq!(app.counter, retry_counter, "生成中不得重复提交重试");
+    assert!(!app.speech_running, "生成中不得并发朗读");
+    app.handle(Event::Input(json!({"type":"result","requestId":retry_request,"done":true,"error":"模型请求超时"})));
+    assert_eq!(app.result_text, "追问部分结果");
+    assert_eq!(app.bubble_payload()["error"], "模型请求超时");
+    app.handle(Event::Input(json!({"type":"bubble","action":"retry"})));
+    let next_retry = app.active_id.clone();
+    app.handle(Event::Input(json!({"type":"result","requestId":next_retry,"text":"重试新正文","append":true,"done":true})));
+    assert_eq!(app.bubble_payload()["text"], "重试新正文");
+    assert!(app.pending_previous.is_empty());
+    app.show_selection("首次失败验证".into(), "read".into(), 500, 400, 0);
+    app.launch_skill(0, None);
+    let failed_request = app.active_id.clone();
+    app.handle(Event::Input(json!({"type":"result","requestId":failed_request,"done":true,"error":"尚未在 DSH 中配置默认模型"})));
+    let failure = app.bubble_payload();
+    assert_eq!(failure["text"], "");
+    assert_eq!(failure["error"], "尚未在 DSH 中配置默认模型");
+    assert!(!app.status_note.contains("已保留"));
+    app.handle(Event::Input(json!({"type":"bubble","action":"retry"})));
+    assert!(app.error_text.is_empty());
+    let recovered_request = app.active_id.clone();
+    app.handle(Event::Input(json!({"type":"result","requestId":recovered_request,"text":"恢复验证成功","done":true})));
+    assert_eq!(app.bubble_payload()["text"], "恢复验证成功");
+    assert_eq!(app.bubble_payload()["error"], "");
+    app.speech_running = true;
+    assert_eq!(app.bubble_payload()["speechRunning"], true);
+    assert_eq!(app.bubble_payload()["running"], false);
+    let speech_counter = app.counter;
+    app.handle(Event::Input(json!({"type":"bubble","action":"retry"})));
+    assert_eq!(app.counter, speech_counter, "朗读中不得重新生成");
+    app.handle(Event::SpeechResult { epoch: SPEECH_EPOCH.load(Ordering::Relaxed), error: Some("系统语音不可用".into()) });
+    assert_eq!(app.bubble_payload()["speechRunning"], false);
+    assert_eq!(app.bubble_payload()["error"], "系统语音不可用");
+    assert_eq!(app.result_text, "恢复验证成功");
+    app.active_skill.clear();
+    let _ = SetWindowTextW(app.heading, w!("系统朗读"));
+    assert_eq!(app.bubble_payload()["canAsk"], false);
+    assert_eq!(app.bubble_payload()["canRetry"], false);
+    assert_eq!(app.bubble_payload()["title"], "系统朗读");
     let _ = UnregisterHotKey(app.toolbar, HOTKEY);
     let _ = DestroyWindow(app.result);
     let _ = DestroyWindow(app.toolbar);
@@ -2117,8 +2255,8 @@ unsafe fn protocol_self_test() -> windows::core::Result<()> {
     let _ = DeleteObject(app.toolbar_font);
     let _ = DeleteObject(app.heading_font);
     clear_theme();
-    emit(json!({"type":"self-test","ok":true,"version":VERSION,"checks":["ai-kind-skill-icons","config","show","run","result-window","hidden-start-result-visible","progress-only-status","stale-progress-ignored","stream-append","empty-done-preserves-body","completed-not-cancelled","stale-result-ignored","followup-context-isolation","cancel-preserves-partial","timeout-preserves-body","remote-cancel"]}));
-    eprintln!("[划词原生] 完整协议自检通过：进度隔离、正文流、完成清理、追问上下文、取消与超时保留");
+    emit(json!({"type":"self-test","ok":true,"version":VERSION,"checks":["ai-kind-skill-icons","config","show","run","result-window","hidden-start-result-visible","progress-only-status","stale-progress-ignored","stream-append","empty-done-preserves-body","completed-not-cancelled","stale-result-ignored","followup-context-isolation","cancel-preserves-partial","timeout-preserves-body","remote-cancel","menu-window-owned","bubble-retry-context","bubble-action-busy-guard","bubble-error-payload","speech-state-payload","pending-body-visible","retry-first-chunk-replaces","speech-followup-disabled"]}));
+    eprintln!("[划词原生] 完整协议自检通过：进度隔离、正文流、重试上下文、气泡错误、菜单识别与朗读状态");
     Ok(())
 }
 unsafe fn run() -> windows::core::Result<()> {

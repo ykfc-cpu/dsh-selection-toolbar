@@ -1,6 +1,6 @@
 {
   "name": "dsh-selection-toolbar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Rust 原生 AI 划词工具栏：复用 DSH 模型，支持跨软件划词、阅读编辑场景与自定义技能",
   "type": "module",
   "main": "./src/host.mjs",
@@ -19,7 +19,8 @@
     "assets",
     "native/bin",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -29,7 +30,8 @@
     "prepack": "node scripts/check.mjs"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.12.0",
+    "dsh": "^0.2.3-alpha.1 || ^0.3.0-rc.1"
   },
   "dsh": {
     "bundle": {
@@ -44,13 +46,23 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
-    "@deepseek-ai/dsh-client-connection": "^0.2.0-rc.1",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.2.0-rc.1",
-    "@deepseek-ai/dsh-agent-default-model": "^0.2.0-rc.1",
-    "@deepseek-ai/dsh-home-paths": "^0.2.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.1",
-    "react": "^18.2.0"
+    "@deepseek-ai/dsh-client-connection": "^0.2.3-alpha.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.2.3-alpha.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-agent-default-model": "^0.2.3-alpha.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "^0.2.3-alpha.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.1 || ^0.3.0-rc.1",
+    "react": "^18.2.0 || ^19.3.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/dsh-client-connection": { "optional": true },
+    "@deepseek-ai/dsh-host-webserver": { "optional": true },
+    "@deepseek-ai/dsh-llm": { "optional": true },
+    "@deepseek-ai/dsh-agent-default-model": { "optional": true },
+    "@deepseek-ai/dsh-home-paths": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-slots": { "optional": true },
+    "react": { "optional": true }
   },
   "license": "MIT"
 }

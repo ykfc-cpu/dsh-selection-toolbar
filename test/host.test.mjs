@@ -53,6 +53,7 @@ const { apply, generateText } = await import('../src/host.mjs');
 const config = () => normalizeConfig();
 const input = () => ({ skillId: 'translate', text: 'sample text', mode: 'read' });
 const selected = { provider: 'configured-provider', model: 'configured-model', reasoningEffort: 'low' };
+const owner = { principal: { kind: 'owner' } };
 const modelContext = (stream) => ({ agentDefaultModel: { currentSelection: () => selected }, llm: { stream } });
 
 function response() {
@@ -73,19 +74,23 @@ function request(method, url, body, extraHeaders = {}) {
 }
 function host(ctx = {}) {
   const effects = [];
+  const routes = new Map();
   const runtime = apply({
     ...ctx,
     effect(callback) { effects.push(callback); },
-    webServer: { register() { return () => {}; }, getOrigin: () => 'http://127.0.0.1:8080' },
+    webServer: {
+      register(route) { routes.set(route.path, route); return () => routes.delete(route.path); },
+      getOrigin: () => 'http://127.0.0.1:8080',
+    },
   });
-  return { runtime, effects };
+  return { runtime, effects, routes };
 }
 
 async function nativeHost(ctx) {
   const logs = [];
   const { runtime } = host({ ...ctx, logger: { info: (message) => logs.push(message), warn: (message) => logs.push(message) } });
   const res = response();
-  await runtime.handleApi(request('PUT', '/api/selection-toolbar/config', { ...config(), enabled: true }), res);
+  await runtime.handleApi(request('PUT', '/api/selection-toolbar/config', { ...config(), enabled: true }), res, owner);
   assert.equal(res.statusCode, 200);
   return { runtime, logs, child: lastNativeChild };
 }
@@ -167,17 +172,35 @@ test('取消信号传入模型流并中止结果', async () => {
   assert.equal(receivedSignal.aborted, true);
 });
 
+test('管理路由只允许已认证的所有者读取状态和执行操作', async (t) => {
+  const { effects, routes } = host();
+  t.after(effects[0]());
+  const api = routes.get('/api/selection-toolbar');
+  const state = response();
+  await api.handler(request('GET', api.path + '/state'), state, owner);
+  assert.equal(state.statusCode, 200);
+  for (const peer of [undefined, {}, { principal: { kind: 'guest' } }]) {
+    for (const [method, route] of [['GET', 'state'], ['PUT', 'config'], ['POST', 'action'], ['POST', 'run']]) {
+      const denied = response();
+      await api.handler(request(method, api.path + '/' + route), denied, peer);
+      assert.equal(denied.statusCode, 403);
+      assert.deepEqual(Object.keys(JSON.parse(denied.body)), ['error']);
+    }
+  }
+  assert.equal(api.auth, 'required');
+});
+
 test('跨站请求被拒绝', async () => {
   const { runtime } = host();
   const res = response();
-  await runtime.handleApi(request('GET', '/api/selection-toolbar/state', undefined, { origin: 'https://other.invalid', 'sec-fetch-site': 'cross-site' }), res);
+  await runtime.handleApi(request('GET', '/api/selection-toolbar/state', undefined, { origin: 'https://other.invalid', 'sec-fetch-site': 'cross-site' }), res, owner);
   assert.equal(res.statusCode, 403);
 });
 
 test('同源提交可用，空来源及跨协议跨端口提交仍被拒绝', async () => {
   const { runtime } = host();
   const allowed = response();
-  await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, { 'sec-fetch-site': 'same-origin' }), allowed);
+  await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, { 'sec-fetch-site': 'same-origin' }), allowed, owner);
   assert.equal(allowed.statusCode, 200);
   for (const headers of [
     { origin: 'null', 'sec-fetch-site': 'same-origin' },
@@ -188,7 +211,7 @@ test('同源提交可用，空来源及跨协议跨端口提交仍被拒绝', as
     { 'x-selection-toolbar-client': undefined },
   ]) {
     const denied = response();
-    await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, headers), denied);
+    await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, headers), denied, owner);
     assert.equal(denied.statusCode, 403);
   }
 });
@@ -196,16 +219,16 @@ test('同源提交可用，空来源及跨协议跨端口提交仍被拒绝', as
 test('桌面转发移除来源头后须携带本次宿主令牌才能提交', async () => {
   const { runtime } = host();
   const state = response();
-  await runtime.handleApi(request('GET', '/api/selection-toolbar/state', undefined, { origin: undefined }), state);
+  await runtime.handleApi(request('GET', '/api/selection-toolbar/state', undefined, { origin: undefined }), state, owner);
   assert.equal(state.statusCode, 200);
   const { clientToken } = JSON.parse(state.body);
   assert.equal(typeof clientToken, 'string');
   assert.ok(clientToken.length >= 32);
   const allowed = response();
-  await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, { origin: undefined, 'x-selection-toolbar-token': clientToken }), allowed);
+  await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, { origin: undefined, 'x-selection-toolbar-token': clientToken }), allowed, owner);
   assert.equal(allowed.statusCode, 200);
   const otherState = response();
-  await host().runtime.handleApi(request('GET', '/api/selection-toolbar/state'), otherState);
+  await host().runtime.handleApi(request('GET', '/api/selection-toolbar/state'), otherState, owner);
   for (const headers of [
     { origin: undefined },
     { origin: undefined, 'x-selection-toolbar-token': 'invalid' },
@@ -217,7 +240,7 @@ test('桌面转发移除来源头后须携带本次宿主令牌才能提交', as
     { origin: undefined, 'x-selection-toolbar-token': clientToken, 'x-selection-toolbar-client': undefined },
   ]) {
     const denied = response();
-    await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, headers), denied);
+    await runtime.handleApi(request('POST', '/api/selection-toolbar/action', { action: 'stop' }, headers), denied, owner);
     assert.equal(denied.statusCode, 403);
   }
   assert.equal('clientToken' in (await runtime.getState()).config, false);
@@ -226,7 +249,7 @@ test('桌面转发移除来源头后须携带本次宿主令牌才能提交', as
 test('无效配置被拒绝且不会静默清空技能', async () => {
   const { runtime } = host();
   const res = response();
-  await runtime.handleApi(request('PUT', '/api/selection-toolbar/config', { skills: [{ id: 'bad' }] }), res);
+  await runtime.handleApi(request('PUT', '/api/selection-toolbar/config', { skills: [{ id: 'bad' }] }), res, owner);
   assert.equal(res.statusCode, 400);
   assert.equal((await runtime.getState()).config.skills.length, config().skills.length);
 });
@@ -235,7 +258,7 @@ test('合法配置持久化到隔离自身目录', async () => {
   const { runtime } = host();
   const res = response();
   const next = { ...config(), enabled: false, theme: 'dark' };
-  await runtime.handleApi(request('PUT', '/api/selection-toolbar/config', next), res);
+  await runtime.handleApi(request('PUT', '/api/selection-toolbar/config', next), res, owner);
   assert.equal(res.statusCode, 200);
   const saved = JSON.parse(readFileSync(join(testHome, 'dsh-selection-toolbar', 'config.json'), 'utf8'));
   assert.equal(saved.theme, 'dark');
@@ -415,7 +438,7 @@ test('设置页预览仍返回完整JSON结果并透传默认推理档位', asyn
   });
   const { runtime } = host(ctx);
   const res = response();
-  await runtime.handleApi(request('POST', '/api/selection-toolbar/run', input()), res);
+  await runtime.handleApi(request('POST', '/api/selection-toolbar/run', input()), res, owner);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(JSON.parse(res.body), { text: 'preview result', model: selected });
   assert.equal(options.reasoningEffort, selected.reasoningEffort);

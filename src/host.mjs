@@ -619,8 +619,9 @@ export function apply(ctx) {
     return sendJson(res, 404, { error: '接口不存在' });
   };
 
-  const handleApiSafely = async (req, res) => {
+  const handleApiSafely = async (req, res, peer) => {
     try {
+      if (peer?.principal?.kind !== 'owner') throw new RequestError(403, '仅允许 DSH 所有者管理划词工具栏');
       await handleApi(req, res);
     } catch (error) {
       const statusCode = Number.isInteger(error?.status) ? error.status : 500;
@@ -658,10 +659,10 @@ export function apply(ctx) {
   };
 
   ctx.effect(() => {
-    const unregisterApi = ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, handler: handleApiSafely });
+    const unregisterApi = ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, auth: 'required', handler: handleApiSafely });
     const unregisterWeb = ctx.webServer.register({ kind: 'prefix', path: WEB_PREFIX, handler: handleWeb });
     if (config.enabled) startNative();
-    log('info', '宿主服务已加载');
+    log('info', '宿主服务已加载（管理接口仅限所有者）');
     return () => {
       disposed = true;
       abortAllRuns('宿主卸载');

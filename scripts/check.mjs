@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const files = ['package.json', 'cordis.patch.yml', 'src/config.mjs', 'src/host.mjs', 'client/client.js', 'web/settings.html', 'web/settings.js', 'web/styles.css', 'assets/bubble.html', 'assets/icon.svg', 'scripts/build.mjs', 'scripts/check.mjs', 'test/config.test.mjs', 'test/web.test.mjs', 'test/host.test.mjs', 'test/client-settings.test.mjs', 'README.md', '.gitignore', 'native/Cargo.toml', 'native/Cargo.lock', 'native/.cargo/config.toml', 'native/README.md', 'native/bin/说明.txt', 'native/src/main.rs', 'native/src/webview.rs'];
+const files = ['package.json', 'cordis.patch.yml', 'src/config.mjs', 'src/host.mjs', 'client/client.js', 'web/settings.html', 'web/settings.js', 'web/styles.css', 'assets/bubble.html', 'assets/icon.svg', 'scripts/build.mjs', 'scripts/check.mjs', 'test/config.test.mjs', 'test/web.test.mjs', 'test/host.test.mjs', 'test/client-settings.test.mjs', 'test/bubble.test.mjs', 'README.md', 'CHANGELOG.md', '.gitignore', 'native/Cargo.toml', 'native/Cargo.lock', 'native/.cargo/config.toml', 'native/README.md', 'native/bin/说明.txt', 'native/src/main.rs', 'native/src/webview.rs', 'native/bubble-smoke.mjs'];
 let failed = false;
 for (const name of files) {
   try {

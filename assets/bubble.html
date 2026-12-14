@@ -14,6 +14,7 @@
     --border: #35353c;
     --accent: #6d5efc;
     --accent-fg: #ffffff;
+    --error: #ff9a9a;
   }
   :root[data-theme="light"] {
     --bg: #ffffff;
@@ -24,6 +25,7 @@
     --border: #e2e2ea;
     --accent: #6d5efc;
     --accent-fg: #ffffff;
+    --error: #b42332;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -51,14 +53,8 @@
   }
   .title { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
   .summary { color: var(--muted); font-size: 12px; margin-left: auto; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .langs { display: flex; align-items: center; gap: 8px; margin: 11px 0 9px; flex: none; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    background: var(--pill); color: var(--fg);
-    border-radius: 999px; padding: 6px 13px; font-size: 13px;
-  }
-  .pill .caret { color: var(--muted); font-size: 10px; }
-  .arrow { color: var(--muted); font-size: 13px; }
+  .langs { display: flex; align-items: center; margin: 11px 0 9px; flex: none; }
+  .pill { background: var(--pill); color: var(--muted); border-radius: 999px; padding: 6px 13px; font-size: 13px; }
   main {
     flex: 1 1 auto; min-height: 0; overflow-y: auto;
     padding-right: 4px; scrollbar-width: thin;
@@ -73,6 +69,7 @@
   .answer strong { font-weight: 600; }
   .answer .lead { margin: 0 0 6px; }
   .empty { color: var(--muted); }
+  .error { flex: none; margin-top: 6px; padding: 7px 10px; border-radius: 8px; background: var(--bg-soft); color: var(--error); font-size: 12px; }
   footer { flex: none; display: flex; align-items: center; gap: 4px; margin-top: 8px; }
   .icon-btn {
     width: 28px; height: 28px; border: 0; border-radius: 8px;
@@ -110,10 +107,9 @@
     <div class="summary" id="summary"></div>
   </header>
   <div class="langs" id="langs" hidden>
-    <span class="pill" id="lang-from">自动检测 <span class="caret">▾</span></span>
-    <span class="arrow">→</span>
-    <span class="pill" id="lang-to">中文（简体） <span class="caret">▾</span></span>
+    <span class="pill" id="language-note">目标语言由技能提示词决定</span>
   </div>
+  <div class="error" id="error" role="alert" hidden></div>
   <main id="scroller"><div class="answer" id="answer"><span class="empty">选中文字后点击技能，这里显示结果。</span></div></main>
   <footer>
     <button class="icon-btn" id="speak" title="朗读结果" aria-label="朗读结果" disabled>
@@ -151,6 +147,7 @@
     summary: document.getElementById('summary'),
     langs: document.getElementById('langs'),
     answer: document.getElementById('answer'),
+    error: document.getElementById('error'),
     status: document.getElementById('status'),
     question: document.getElementById('question'),
     send: document.getElementById('send'),
@@ -160,10 +157,13 @@
     cancel: document.getElementById('cancel'),
     scroller: document.getElementById('scroller'),
   };
-  let state = { text: '', running: false, canCopy: false };
+  let state = { text: '', running: false, speechRunning: false, canRetry: false, canAsk: false, error: '' };
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+  function formatBold(escapedText) {
+    return escapedText.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   }
   function renderText(text) {
     if (!text) { els.answer.innerHTML = '<span class="empty">选中文字后点击技能，这里显示结果。</span>'; return; }
@@ -176,11 +176,10 @@
       if (!line) { flush(); continue; }
       const bullet = line.match(/^[•\-*]\s+(.*)$/);
       const heading = line.match(/^\*\*(.+?)\*\*[:：]?$/);
-      const bold = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-      if (bullet) { list.push('<li>' + bold.replace(/^\*\*/, '').replace(/^[•\-*]\s+/, '') + '</li>'); continue; }
+      if (bullet) { list.push('<li>' + formatBold(escapeHtml(bullet[1])) + '</li>'); continue; }
       flush();
       if (heading) out.push('<h4>' + escapeHtml(heading[1]) + '</h4>');
-      else out.push('<p class="lead">' + escapeHtml(bold).replace(/&lt;strong&gt;/g, '<strong>').replace(/&lt;\/strong&gt;/g, '</strong>') + '</p>');
+      else out.push('<p class="lead">' + formatBold(escapeHtml(line)) + '</p>');
     }
     flush();
     els.answer.innerHTML = out.join('') || '<span class="empty">（空结果）</span>';
@@ -188,12 +187,17 @@
   }
   function refresh() {
     const has = Boolean(state.text && state.text.trim());
+    const busy = state.running || state.speechRunning;
     els.copy.disabled = !has;
-    els.speak.disabled = !has;
-    els.retry.disabled = !state.canRetry;
-    els.cancel.disabled = !state.running;
-    els.send.disabled = state.running || !els.question.value.trim();
+    els.speak.disabled = !has || busy;
+    els.retry.disabled = !state.canRetry || busy;
+    els.cancel.disabled = !busy;
+    els.question.disabled = !state.canAsk;
+    els.question.placeholder = state.canAsk ? '继续追问…' : '请选择 AI 技能后追问';
+    els.send.disabled = !state.canAsk || busy || !els.question.value.trim();
     els.status.textContent = state.status || '';
+    els.error.textContent = state.error || '';
+    els.error.hidden = !state.error;
   }
   window.bubble = {
     apply(message) {
@@ -205,11 +209,14 @@
       if (typeof message.text === 'string') { state.text = message.text; renderText(message.text); }
       if (typeof message.append === 'string' && message.append) { state.text += message.append; renderText(state.text); }
       if (typeof message.status === 'string') state.status = message.status;
-      if (typeof message.running === 'boolean') { state.running = message.running; }
+      if (typeof message.error === 'string') state.error = message.error;
+      if (typeof message.running === 'boolean') state.running = message.running;
+      if (typeof message.speechRunning === 'boolean') state.speechRunning = message.speechRunning;
       if (typeof message.canRetry === 'boolean') state.canRetry = message.canRetry;
+      if (typeof message.canAsk === 'boolean') state.canAsk = message.canAsk;
       refresh();
     },
-    clear() { state = { text: '', running: false, canRetry: false }; els.question.value = ''; renderText(''); refresh(); }
+    clear() { state = { text: '', running: false, speechRunning: false, canRetry: false, canAsk: false, error: '' }; els.question.value = ''; renderText(''); refresh(); }
   };
   els.copy.addEventListener('click', () => api.post({ type: 'bubble', action: 'copy' }));
   els.speak.addEventListener('click', () => api.post({ type: 'bubble', action: 'speak' }));
